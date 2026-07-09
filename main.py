@@ -2,28 +2,24 @@ import numpy as np
 from ortools.linear_solver import pywraplp
 
 def solve_mtdp_from_file(filename, p, tau):
-    # --- 1. Đọc và Parse dữ liệu từ file .dat ---
     with open(filename, 'r') as f:
         lines = f.readlines()
     
-    # Đọc số lượng điểm (N)
+    # Đọc số lượng điểm 
     n_points = int(lines[0].strip())
     
-    # Đọc danh sách điểm: ID X Y W1 W2 W3
     nodes = {}
     for i in range(1, n_points + 1):
         parts = list(map(float, lines[i].split()))
         node_id = int(parts[0])
         nodes[node_id] = {
             'coords': np.array(parts[1:3]), 
-            'w': parts[3:5] # Lấy W1, W2
+            'w': parts[3:5]
         }
     
-    # Đọc số lượng cạnh (M) - Nằm ngay sau danh sách điểm
     m_edges_line_idx = n_points + 1
     m_edges = int(lines[m_edges_line_idx].strip())
     
-    # Đọc danh sách cạnh
     adj = {i: [] for i in range(n_points)}
     edges = []
     for i in range(m_edges_line_idx + 1, m_edges_line_idx + 1 + m_edges):
@@ -32,7 +28,6 @@ def solve_mtdp_from_file(filename, p, tau):
         adj[v].append(u)
         edges.append((u, v))
 
-    # --- 2. Tính toán tiền xử lý ---
     # Ma trận khoảng cách Euclidean d(i,j)
     dist_matrix = np.zeros((n_points, n_points))
     for i in range(n_points):
@@ -42,13 +37,11 @@ def solve_mtdp_from_file(filename, p, tau):
     # Tính mu (mức trung bình lý tưởng) cho các hoạt động
     mu = [sum(nodes[i]['w'][a] for i in range(n_points)) / p for a in range(2)]
 
-    # --- 3. Khởi tạo Solver ---
     solver = pywraplp.Solver.CreateSolver('SCIP')
     if not solver:
         print("Không tìm thấy bộ giải SCIP.")
         return
 
-    # --- 4. Biến quyết định ---
     # x[i, j] = 1 nếu j được gán cho tâm i
     x = {}
     for i in range(n_points):
@@ -62,14 +55,13 @@ def solve_mtdp_from_file(filename, p, tau):
             f[i, u, v] = solver.NumVar(0, n_points, f'f_{i}_{u}_{v}')
             f[i, v, u] = solver.NumVar(0, n_points, f'f_{i}_{v}_{u}')
 
-    # --- 5. Hàm mục tiêu (1): Tối thiểu tổng khoảng cách ---
+    # Hàm mục tiêu (1): Tối thiểu tổng khoảng cách
     objective = solver.Objective()
     for i in range(n_points):
         for j in range(n_points):
             objective.SetCoefficient(x[i, j], dist_matrix[i, j])
     objective.SetMinimization()
 
-    # --- 6. Các ràng buộc ---
     # (2) Chọn đúng p tâm
     solver.Add(sum(x[i, i] for i in range(n_points)) == p)
 
@@ -87,21 +79,18 @@ def solve_mtdp_from_file(filename, p, tau):
             solver.Add(actual_load >= (1 - tau) * mu[a] * x[i, i])
             solver.Add(actual_load <= (1 + tau) * mu[a] * x[i, i])
 
-    # Ràng buộc liên thông (Flow-based)
+    # Ràng buộc liên thông 
     for i in range(n_points):
         for j in range(n_points):
             if i == j: continue
-            # Bảo toàn luồng: luồng vào - luồng ra = nhu cầu (x[i, j])
             incoming = sum(f[i, u, j] for u in adj[j])
             outgoing = sum(f[i, j, v] for v in adj[j])
             solver.Add(incoming - outgoing == x[i, j])
             
-            # Luồng chỉ chạy qua các nút cùng thuộc khu vực i
             for u in adj[j]:
                 solver.Add(f[i, u, j] <= (n_points - 1) * x[i, j])
                 solver.Add(f[i, u, j] <= (n_points - 1) * x[i, u])
 
-    # --- 7. Giải và in kết quả ---
     print(f"Đang giải file {filename}...")
     status = solver.Solve()
 
